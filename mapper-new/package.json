@@ -1,0 +1,29 @@
+{
+	"name": "mapper-new",
+	"version": "0.1.0",
+	"private": true,
+	"description": "",
+	"type": "module",
+	"files": [
+		"src"
+	],
+	"scripts": {
+		"test": "node --test test/*.test.ts",
+		"compile": "deno compile -A -o ./dist/mapper.exe src/mapper.ts"
+	},
+	"engines": {
+		"node": ">=22.18"
+	},
+	"typescript": {
+		"contentMapper": {
+			"exec": [
+				"./dist/mapper.exe"
+			]
+		}
+	},
+	"devDependencies": {
+		"@types/node": "^26.2.0",
+		"typescript": "^7.0.2"
+	},
+	"license": "MIT"
+}

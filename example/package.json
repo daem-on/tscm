@@ -1,0 +1,21 @@
+{
+	"name": "example",
+	"version": "0.1.0",
+	"private": true,
+	"description": "",
+	"type": "module",
+	"files": [
+		"src"
+	],
+	"scripts": {
+		"typecheck": "tsc"
+	},
+	"devDependencies": {
+		"@types/node": "^26.2.0",
+		"typescript": "beta"
+	},
+	"license": "MIT",
+	"dependencies": {
+		"mapper-new": "file:../mapper-new"
+	}
+}

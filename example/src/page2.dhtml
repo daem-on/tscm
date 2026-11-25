@@ -1,0 +1,7 @@
+<html>
+<!-- Try to add a `// @ts-check` comment here -->
+<script>
+// @ts-check
+cosnole.log("hello world!");
+</script>
+</html>
