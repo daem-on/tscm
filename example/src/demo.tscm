@@ -1,0 +1,41 @@
+@{
+  // Compile-time definitions persist across macro blocks in this file.
+  const METHODS = ["GET", "POST", "PUT", "DELETE"];
+  const FIELDS = [
+    ["id", "number"],
+    ["title", "string"],
+    ["published", "boolean"],
+  ];
+
+  function fib(n) {
+    return n <= 1 ? n : fib(n - 1) + fib(n - 2);
+  }
+}
+
+// 1. Simple compile-time expression: @{ 1 + 2 } -> 3
+export const three: number = @{ 1 + 2 };
+
+// 2. Compile-time computation of a lookup table
+export const fibSequence: readonly number[] = @{
+  Array.from({ length: 8 }, (_, i) => fib(i))
+};
+
+// 3. Compile-time TypeScript type & interface generation via raw() and ident()
+export type HttpMethod = @{ raw(METHODS.map((m) => quote(m)).join(" | ")) };
+
+export interface @{ ident("Article" + "Dto") } {
+  @{ raw(FIELDS.map(([name, type]) => `readonly ${name}: ${type};`).join("\n  ")) }
+}
+
+// 4. Multi-statement macro block with return
+export const methodCodes: Record<HttpMethod, number> = @{
+  const codes = {};
+  METHODS.forEach((m, index) => {
+    codes[m] = 100 + index;
+  });
+  return codes;
+};
+
+export function describeArticle(article: ArticleDto, method: HttpMethod): string {
+  return `${method} #${article.id}: ${article.title} (fib[7]=${fibSequence[7]})`;
+}

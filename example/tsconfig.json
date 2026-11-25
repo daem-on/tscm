@@ -1,14 +1,18 @@
 {
     "compilerOptions": {
         "noEmit": true,
+        "strict": true,
         "rootDir": "src"
     },
-    "include": ["src"],
-
+    "include": [
+        "src"
+    ],
     "contentMappers": [
         {
-            "extensions": [".dhtml"],
-            "package": "mapper-new",
+            "extensions": [
+                ".tscm"
+            ],
+            "package": "mapper-new"
         }
-    ],
+    ]
 }

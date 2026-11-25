@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,12 +11,10 @@ import type {
   JsonRpcRequest,
   JsonRpcResponse,
 } from "../src/json-rpc.ts";
-import type {
-  TransformResult,
-} from "../src/protocol.ts";
+import { SpanMapKind, type TransformResult } from "../src/protocol.ts";
 
-test("serves the content mapper protocol over stdio", async (t) => {
-  const workingDirectory = await mkdtemp(join(tmpdir(), "dhtml-mapper-"));
+test("serves the tscm content mapper protocol over stdio", async (t) => {
+  const workingDirectory = await mkdtemp(join(tmpdir(), "tscm-mapper-"));
   const mapperPath = fileURLToPath(new URL("../src/mapper.ts", import.meta.url));
   const child = spawn(
     process.execPath,
@@ -46,7 +44,7 @@ test("serves the content mapper protocol over stdio", async (t) => {
     id: 1,
     result: {
       positionEncoding: "utf-8",
-      diagnosticSource: "dhtml",
+      diagnosticSource: "tscm",
     },
   });
 
@@ -67,42 +65,37 @@ test("serves the content mapper protocol over stdio", async (t) => {
     result: {},
   });
 
-  const classicText = 'let classic = "😀";';
-  const content =
-    `😀<script>${classicText}</script>` +
-    '<script type="module">const fenced = "```";</script>';
+  const content = 'const label = "😀";\nconst sum: number = @{ console.log("ok"); return 1 + 2; };\n';
   const transformed = readMessage(child.stdout);
   writeMessage(child.stdin, {
     jsonrpc: "2.0",
     id: 3,
     method: "transform",
     params: {
-      fileName: "index.dhtml",
+      fileName: join(workingDirectory, "index.tscm"),
       content,
       projectHandle: "project-1",
     },
   });
   const transformResponse =
     (await transformed) as JsonRpcResponse<TransformResult>;
-  assert.equal(transformResponse.result.text, "");
-  assert.equal(transformResponse.result.extension, ".js");
-  assert.equal(transformResponse.result.supplemental?.length, 2);
-  assert.equal(transformResponse.result.supplemental?.[0].text, classicText);
-  assert.equal(transformResponse.result.supplemental?.[0].extension, ".js");
-  assert.deepEqual(transformResponse.result.supplemental?.[0].mappings, [
-    [
-      0,
-      Buffer.byteLength(classicText),
-      Buffer.byteLength(content.slice(0, content.indexOf(classicText))),
-      Buffer.byteLength(classicText),
-      0,
-    ],
-  ]);
+
   assert.equal(
-    transformResponse.result.supplemental?.[1].text,
-    'const fenced = "```";\nexport {};\n',
+    transformResponse.result.text,
+    'const label = "😀";\nconst sum: number = 3;\n',
   );
-  assert.equal(transformResponse.result.supplemental?.[1].extension, ".js");
+  assert.equal(transformResponse.result.extension, ".ts");
+  assert.equal(transformResponse.result.diagnostics, undefined);
+
+  const macroStart = content.indexOf("@{");
+  const macroEnd = content.indexOf("};") + 1;
+  const prefixBytes = Buffer.byteLength(content.slice(0, macroStart));
+  const macroBytes = Buffer.byteLength(content.slice(macroStart, macroEnd));
+  assert.deepEqual(transformResponse.result.mappings, [
+    [0, prefixBytes, 0, prefixBytes, SpanMapKind.Verbatim],
+    [prefixBytes, 1, prefixBytes, macroBytes, SpanMapKind.Atom],
+    [prefixBytes + 1, 2, prefixBytes + macroBytes, 2, SpanMapKind.Verbatim],
+  ]);
 
   const closed = readMessage(child.stdout);
   writeMessage(child.stdin, {

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
-import { transformHtml } from "./html.ts";
+import { transformMacro, type TransformMacroOptions } from "./macro.ts";
 import type {
   JsonRpcErrorResponse,
   JsonRpcId,
@@ -27,13 +27,13 @@ const args = parseArgs({
     logTransforms: {
       type: "boolean",
       default: false,
-    }
-  }
+    },
+  },
 });
 
 let logTransforms: ((contents: string) => string) | undefined;
 let positionEncoding: PositionEncoding | undefined;
-const openProjects = new Set<string>();
+const openProjects = new Map<string, OpenProjectParams>();
 if (args.values.logTransforms) {
   logTransforms = (contents: string) => {
     appendFileSync(join(import.meta.dirname!, `${process.pid}.mapped.md`), contents, "utf8");
@@ -117,7 +117,7 @@ function handleMessage(payload: Buffer): void {
           );
           break;
         }
-        openProjects.add(request.params.projectHandle);
+        openProjects.set(request.params.projectHandle, request.params);
         writeResult(request.id, {} satisfies OpenProjectResult);
         break;
       case "transform":
@@ -133,12 +133,24 @@ function handleMessage(payload: Buffer): void {
           if (positionEncoding === undefined) {
             throw new Error("The mapper has not been initialized");
           }
-          if (!openProjects.has(request.params.projectHandle)) {
+          const project = openProjects.get(request.params.projectHandle);
+          if (project === undefined) {
             throw new Error(
               `Project has not been opened: ${request.params.projectHandle}`,
             );
           }
-          const result = transformHtml(request.params.content, positionEncoding);
+          const transformOptions: TransformMacroOptions = {
+            fileName: request.params.fileName,
+            compilerOptions: project.compilerOptions,
+          };
+          if (project.options !== undefined) {
+            transformOptions.options = project.options;
+          }
+          const result = transformMacro(
+            request.params.content,
+            positionEncoding,
+            transformOptions,
+          );
           appendMappedResult(request.params.fileName, result);
           writeResult(request.id, result);
         }
@@ -256,7 +268,7 @@ function initializeProtocol(params: InitializeParams): InitializeResult {
 
   return {
     positionEncoding,
-    diagnosticSource: "dhtml",
+    diagnosticSource: "tscm",
   };
 }
 
