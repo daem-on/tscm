@@ -22,8 +22,7 @@
 		}
 	},
 	"devDependencies": {
-		"@types/node": "^26.2.0",
-		"typescript": "^7.0.2"
+		"@types/node": "^26.2.0"
 	},
 	"license": "MIT"
 }
