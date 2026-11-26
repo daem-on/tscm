@@ -3,16 +3,16 @@
 	"version": "0.1.0",
 	"private": true,
 	"description": "",
-	"type": "module",
 	"files": [
-		"src"
+		"dist",
+		"go.mod",
+		"go.sum",
+		"main.go",
+		"internal"
 	],
 	"scripts": {
-		"test": "node --test test/*.test.ts",
-		"compile": "deno compile -A -o ./dist/mapper.exe src/mapper.ts"
-	},
-	"engines": {
-		"node": ">=22.18"
+		"test": "go test ./...",
+		"compile": "go build -o ./dist/mapper.exe ."
 	},
 	"typescript": {
 		"contentMapper": {
@@ -20,9 +20,6 @@
 				"./dist/mapper.exe"
 			]
 		}
-	},
-	"devDependencies": {
-		"@types/node": "^26.2.0"
 	},
 	"license": "MIT"
 }
