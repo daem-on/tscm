@@ -1,0 +1,102 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "TSCM",
+  "scopeName": "source.tscm",
+  "injections": {
+    "L:source.tscm -comment -string -string.regexp -meta.embedded.block.tscm": {
+      "patterns": [
+        {
+          "include": "#macro-block"
+        }
+      ]
+    },
+    "L:meta.template.expression.ts meta.embedded.line.ts -comment -string.quoted -string.regexp -meta.embedded.block.tscm": {
+      "patterns": [
+        {
+          "include": "#macro-block"
+        }
+      ]
+    },
+    "L:meta.embedded.block.tscm -comment -string -string.regexp": {
+      "patterns": [
+        {
+          "include": "#macro-builtins"
+        }
+      ]
+    }
+  },
+  "patterns": [
+    {
+      "include": "#macro-block"
+    },
+    {
+      "include": "source.ts"
+    }
+  ],
+  "repository": {
+    "macro-block": {
+      "name": "meta.embedded.block.tscm",
+      "begin": "@\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.tscm"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.tscm"
+        }
+      },
+      "contentName": "source.js",
+      "patterns": [
+        {
+          "include": "#macro-builtins"
+        },
+        {
+          "include": "source.js"
+        },
+        {
+          "include": "#macro-braces"
+        }
+      ]
+    },
+    "macro-braces": {
+      "begin": "\\{",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.js"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.block.js"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#macro-builtins"
+        },
+        {
+          "include": "source.js"
+        },
+        {
+          "include": "#macro-braces"
+        }
+      ]
+    },
+    "macro-builtins": {
+      "patterns": [
+        {
+          "name": "support.function.macro.tscm",
+          "match": "(?<![_$[:alnum:].])(raw|ident|quote|readText|readJson|define)(?=\\s*\\()"
+        },
+        {
+          "name": "support.variable.macro.tscm",
+          "match": "(?<![_$[:alnum:].])(meta)(?![_$[:alnum:]:])"
+        }
+      ]
+    }
+  }
+}

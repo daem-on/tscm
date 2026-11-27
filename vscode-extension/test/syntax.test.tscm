@@ -1,0 +1,77 @@
+// SYNTAX TEST "source.tscm" "TSCM grammar tests"
+
+@{
+// <-- punctuation.section.embedded.begin.tscm
+  const METHODS = ["GET", "POST"];
+//^^^^^ storage.type.js
+//      ^^^^^^^ variable.other.constant.js
+  function fib(n) {
+//^^^^^^^^ storage.type.function.js
+//         ^^^ entity.name.function.js
+    return n <= 1 ? n : fib(n - 1) + fib(n - 2);
+//  ^^^^^^ keyword.control.flow.js
+  }
+}
+// <-- punctuation.section.embedded.end.tscm
+
+export const three: number = @{ 1 + 2 };
+//     ^^^^^ storage.type.ts
+//                  ^^^^^^ support.type.primitive.ts
+//                           ^^ punctuation.section.embedded.begin.tscm
+//                              ^ constant.numeric.decimal.js
+//                                    ^ punctuation.section.embedded.end.tscm
+
+export const obj = @{ { a: 1, b: "hi" } };
+//                 ^^ punctuation.section.embedded.begin.tscm
+//                                      ^ punctuation.section.embedded.end.tscm
+
+export type HttpMethod = @{ raw(METHODS.map((m) => quote(m)).join(" | ")) };
+//     ^^^^ storage.type.type.ts
+//                       ^^ punctuation.section.embedded.begin.tscm
+//                          ^^^ support.function.macro.tscm
+//                                                 ^^^^^ support.function.macro.tscm
+//                                                                        ^ punctuation.section.embedded.end.tscm
+
+export interface @{ ident("Article" + "Dto") } {
+//     ^^^^^^^^^ storage.type.interface.ts
+//               ^^ punctuation.section.embedded.begin.tscm
+//                  ^^^^^ support.function.macro.tscm
+//                                           ^ punctuation.section.embedded.end.tscm
+  @{ raw(FIELDS.map(([name, type]) => `readonly ${name}: ${type};`).join("\n  ")) }
+//^^ punctuation.section.embedded.begin.tscm
+//   ^^^ support.function.macro.tscm
+//                                                                                ^ punctuation.section.embedded.end.tscm
+}
+
+export const cfg = @{ readJson("./schema.json"); return meta.options; };
+//                    ^^^^^^^^ support.function.macro.tscm
+//                                               ^^^^^^ keyword.control.flow.js
+//                                                      ^^^^ support.variable.macro.tscm
+
+// @{ throw new Error("comment"); }
+// ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment.line.double-slash.ts - meta.embedded.block.tscm
+
+/* @{ throw new Error("block comment"); } */
+// ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment.block.ts - meta.embedded.block.tscm
+
+const s1 = "@{ 1 + 2 }";
+//          ^^^^^^^^^ string.quoted.double.ts - meta.embedded.block.tscm
+
+const s2 = '@{ 1 + 2 }';
+//          ^^^^^^^^^ string.quoted.single.ts - meta.embedded.block.tscm
+
+const re = /@{ 1 + 2 }/;
+//          ^^^^^^^^^ string.regexp.ts - meta.embedded.block.tscm
+
+const tpl = `literal @{ 1 + 2 } vs expr ${@{ 1 + 2 }}`;
+//           ^^^^^^^^^^^^^^^^^^ string.template.ts - meta.embedded.block.tscm
+//                                        ^^ punctuation.section.embedded.begin.tscm
+//                                                 ^ punctuation.section.embedded.end.tscm
+
+@sealed
+// <--- meta.decorator.ts
+class Example {
+  value = @{ 6 * 7 };
+//        ^^ punctuation.section.embedded.begin.tscm
+//                 ^ punctuation.section.embedded.end.tscm
+}
