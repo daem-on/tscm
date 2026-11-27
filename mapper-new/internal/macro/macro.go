@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dop251/goja"
@@ -62,6 +63,20 @@ func Transform(
 	cursor := 0
 	virtualCursor := 0
 
+	timeoutStr := "100ms"
+	if opts.Options != nil {
+		if val, ok := opts.Options["timeout"]; ok {
+			switch val := val.(type) {
+			case string:
+				timeoutStr = val
+			}
+		}
+	}
+	timeout, err := time.ParseDuration(timeoutStr)
+	if err != nil {
+		timeout = 100 * time.Millisecond
+	}
+
 	for _, block := range blocks {
 		if block.start > cursor {
 			verbatim := content[cursor:block.start]
@@ -77,7 +92,7 @@ func Transform(
 		}
 
 		var emitted string
-		outcome, err := evaluateMacroBlock(block.code, rt, opts.FileName)
+		outcome, err := evaluateMacroBlockWithTimeout(block.code, rt, opts.FileName, timeout)
 		if err == nil && outcome.hasValue {
 			emitted, err = serializeMacroValue(rt, rawCodeSym, outcome.value, make(map[*goja.Object]bool))
 		}
@@ -461,6 +476,36 @@ func installStandardWebAPIs(rt *goja.Runtime) {
 			return out;
 		}
 	`)
+}
+
+func evaluateMacroBlockWithTimeout(code string, rt *goja.Runtime, fileName string, timeout time.Duration) (evalOutcome, error) {
+	rt.ClearInterrupt()
+	outcomeChan := make(chan evalOutcome, 1)
+	errorChan := make(chan error, 1)
+
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				errorChan <- fmt.Errorf("%v", r)
+			}
+		}()
+		outcome, err := evaluateMacroBlock(code, rt, fileName)
+		if err != nil {
+			errorChan <- err
+			return
+		}
+		outcomeChan <- outcome
+	}()
+
+	select {
+	case outcome := <-outcomeChan:
+		return outcome, nil
+	case err := <-errorChan:
+		return evalOutcome{}, err
+	case <-time.After(timeout):
+		rt.Interrupt("macro timeout")
+		return evalOutcome{}, fmt.Errorf("macro execution timed out after %s", timeout)
+	}
 }
 
 func evaluateMacroBlock(code string, rt *goja.Runtime, fileName string) (evalOutcome, error) {
