@@ -8,10 +8,13 @@
 		"src"
 	],
 	"scripts": {
-		"typecheck": "tsc --runExternalCode"
+		"typecheck": "tsc --runExternalCode",
+		"vite": "vite"
 	},
 	"devDependencies": {
-		"typescript": "beta"
+		"typescript": "beta",
+		"rolldown-plugin": "file:../rolldown-plugin",
+		"vite": "^8.4.0"
 	},
 	"license": "MIT",
 	"dependencies": {

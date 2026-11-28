@@ -45,6 +45,18 @@ type TransformParams struct {
 	FileName      string `json:"fileName"`
 	Content       string `json:"content"`
 	ProjectHandle string `json:"projectHandle"`
+	SourceMap     bool   `json:"sourceMap,omitempty"`
+	OmitMappings  bool   `json:"omitMappings,omitempty"`
+}
+
+// SourceMap represents a Source Map v3 object.
+type SourceMap struct {
+	Version        int      `json:"version"`
+	File           string   `json:"file,omitempty"`
+	Sources        []string `json:"sources"`
+	SourcesContent []string `json:"sourcesContent,omitempty"`
+	Names          []string `json:"names"`
+	Mappings       string   `json:"mappings"`
 }
 
 type SpanMapKind int
@@ -199,6 +211,7 @@ type TransformResult struct {
 	Text                 string                `json:"text"`
 	Extension            string                `json:"extension"`
 	Mappings             []SpanMapping         `json:"mappings"`
+	SourceMap            *SourceMap            `json:"sourceMap,omitempty"`
 	DiagnosticDirectives *DiagnosticDirectives `json:"diagnosticDirectives,omitempty"`
 	Diagnostics          []MapperDiagnostic    `json:"diagnostics,omitempty"`
 	Supplemental         []MappedOutput        `json:"supplemental,omitempty"`

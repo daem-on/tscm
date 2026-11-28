@@ -15,5 +15,6 @@ const article: ArticleDto = {
 
 const summary: string = describeArticle(article, method);
 const code: number = methodCodes[method];
-void summary;
-void code;
+
+console.log(summary);
+console.log(code);

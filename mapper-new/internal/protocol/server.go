@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -29,15 +30,18 @@ type TransformFunc func(content string, encoding PositionEncoding, opts Transfor
 
 // TransformOptions holds per-file and per-project options passed to TransformFunc.
 type TransformOptions struct {
-	FileName        string
-	Options         map[string]any
-	CompilerOptions map[string]any
+	FileName         string
+	Options          map[string]any
+	CompilerOptions  map[string]any
+	IncludeSourceMap bool
 }
 
 // Server implements the TypeScript content mapper JSON-RPC 2.0 protocol over stdio.
 type Server struct {
 	transform        TransformFunc
+	logMu            sync.Mutex
 	logTransforms    func(contents string)
+	mu               sync.RWMutex
 	positionEncoding *PositionEncoding
 	openProjects     map[string]OpenProjectParams
 }
@@ -93,21 +97,56 @@ type jsonRPCErrorResponse struct {
 }
 
 // Serve reads Content-Length framed JSON-RPC messages from in and writes responses to out.
+// Transform requests run concurrently while lifecycle methods execute sequentially.
 func (s *Server) Serve(in io.Reader, out io.Writer) error {
 	reader := bufio.NewReader(in)
 	writer := bufio.NewWriter(out)
+	var writeMu sync.Mutex
+	var writeErr error
+	var wg sync.WaitGroup
+
+	send := func(msg any) {
+		payload, err := json.Marshal(msg)
+		if err != nil {
+			return
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if writeErr != nil {
+			return
+		}
+		if _, err := fmt.Fprintf(writer, "Content-Length: %d\r\n\r\n", len(payload)); err != nil {
+			writeErr = err
+			return
+		}
+		if _, err := writer.Write(payload); err != nil {
+			writeErr = err
+			return
+		}
+		if err := writer.Flush(); err != nil {
+			writeErr = err
+		}
+	}
 
 	for {
 		payload, err := readFramedMessage(reader)
 		if err != nil {
+			wg.Wait()
 			if errors.Is(err, io.EOF) {
-				return nil
+				writeMu.Lock()
+				defer writeMu.Unlock()
+				return writeErr
 			}
 			return err
 		}
 
-		s.handlePayload(payload, writer)
-		if err := writer.Flush(); err != nil {
+		s.handlePayload(payload, send, &wg)
+
+		writeMu.Lock()
+		err = writeErr
+		writeMu.Unlock()
+		if err != nil {
+			wg.Wait()
 			return err
 		}
 	}
@@ -151,16 +190,16 @@ func readFramedMessage(r *bufio.Reader) ([]byte, error) {
 	return payload, nil
 }
 
-func (s *Server) handlePayload(payload []byte, w io.Writer) {
+func (s *Server) handlePayload(payload []byte, send func(any), wg *sync.WaitGroup) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &raw); err != nil {
-		writeError(w, json.RawMessage("null"), ErrCodeParseError, "Parse error")
+		writeError(send, json.RawMessage("null"), ErrCodeParseError, "Parse error")
 		return
 	}
 
 	var req jsonRPCRequest
 	if err := json.Unmarshal(payload, &req); err != nil || !isValidRequest(req) {
-		writeError(w, json.RawMessage("null"), ErrCodeInvalidRequest, "Invalid request")
+		writeError(send, json.RawMessage("null"), ErrCodeInvalidRequest, "Invalid request")
 		return
 	}
 
@@ -169,61 +208,96 @@ func (s *Server) handlePayload(payload []byte, w io.Writer) {
 		var params InitializeParams
 		if len(req.Params) > 0 && string(req.Params) != "null" {
 			if err := json.Unmarshal(req.Params, &params); err != nil {
-				writeError(w, req.ID, ErrCodeInternalError, err.Error())
+				writeError(send, req.ID, ErrCodeInternalError, err.Error())
 				return
 			}
 		}
 		res, err := s.initializeProtocol(params)
 		if err != nil {
-			writeError(w, req.ID, ErrCodeInternalError, err.Error())
+			writeError(send, req.ID, ErrCodeInternalError, err.Error())
 			return
 		}
-		writeResult(w, req.ID, res)
+		writeResult(send, req.ID, res)
 
 	case "openProject":
 		params, ok := parseOpenProjectParams(req.Params)
 		if !ok {
-			writeError(w, req.ID, ErrCodeInvalidParams, "openProject requires string configFileName and projectHandle parameters and an object compilerOptions parameter")
+			writeError(send, req.ID, ErrCodeInvalidParams, "openProject requires string configFileName and projectHandle parameters and an object compilerOptions parameter")
 			return
 		}
+		s.mu.Lock()
 		s.openProjects[params.ProjectHandle] = params
-		writeResult(w, req.ID, OpenProjectResult{})
+		s.mu.Unlock()
+		writeResult(send, req.ID, OpenProjectResult{})
 
 	case "transform":
 		params, ok := parseTransformParams(req.Params)
 		if !ok {
-			writeError(w, req.ID, ErrCodeInvalidParams, "transform requires string fileName, content, and projectHandle parameters")
+			writeError(send, req.ID, ErrCodeInvalidParams, "transform requires string fileName, content, and projectHandle parameters")
 			return
 		}
-		if s.positionEncoding == nil {
-			writeError(w, req.ID, ErrCodeInternalError, "The mapper has not been initialized")
-			return
-		}
+		s.mu.RLock()
+		enc := s.positionEncoding
 		project, exists := s.openProjects[params.ProjectHandle]
-		if !exists {
-			writeError(w, req.ID, ErrCodeInternalError, fmt.Sprintf("Project has not been opened: %s", params.ProjectHandle))
+		s.mu.RUnlock()
+
+		if enc == nil {
+			writeError(send, req.ID, ErrCodeInternalError, "The mapper has not been initialized")
 			return
 		}
-		result := s.transform(params.Content, *s.positionEncoding, TransformOptions{
-			FileName:        params.FileName,
-			Options:         project.Options,
-			CompilerOptions: project.CompilerOptions,
-		})
-		s.appendMappedResult(params.FileName, result)
-		writeResult(w, req.ID, result)
+		if !exists {
+			writeError(send, req.ID, ErrCodeInternalError, fmt.Sprintf("Project has not been opened: %s", params.ProjectHandle))
+			return
+		}
+		encoding := *enc
+		reqID := append(json.RawMessage(nil), req.ID...)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			result := s.transform(params.Content, encoding, TransformOptions{
+				FileName:         params.FileName,
+				Options:          project.Options,
+				CompilerOptions:  project.CompilerOptions,
+				IncludeSourceMap: params.SourceMap,
+			})
+			s.appendMappedResult(params.FileName, result)
+			if params.OmitMappings {
+				writeResult(send, reqID, compactTransformResult{
+					Text:                 result.Text,
+					Extension:            result.Extension,
+					SourceMap:            result.SourceMap,
+					DiagnosticDirectives: result.DiagnosticDirectives,
+					Diagnostics:          result.Diagnostics,
+					Supplemental:         result.Supplemental,
+				})
+				return
+			}
+			writeResult(send, reqID, result)
+		}()
 
 	case "closeProject":
 		params, ok := parseCloseProjectParams(req.Params)
 		if !ok {
-			writeError(w, req.ID, ErrCodeInvalidParams, "closeProject requires a string projectHandle parameter")
+			writeError(send, req.ID, ErrCodeInvalidParams, "closeProject requires a string projectHandle parameter")
 			return
 		}
+		s.mu.Lock()
 		delete(s.openProjects, params.ProjectHandle)
-		writeResult(w, req.ID, nil)
+		s.mu.Unlock()
+		writeResult(send, req.ID, nil)
 
 	default:
-		writeError(w, req.ID, ErrCodeMethodNotFound, fmt.Sprintf("Method not found: %s", *req.Method))
+		writeError(send, req.ID, ErrCodeMethodNotFound, fmt.Sprintf("Method not found: %s", *req.Method))
 	}
+}
+
+type compactTransformResult struct {
+	Text                 string                `json:"text"`
+	Extension            string                `json:"extension"`
+	SourceMap            *SourceMap            `json:"sourceMap,omitempty"`
+	DiagnosticDirectives *DiagnosticDirectives `json:"diagnosticDirectives,omitempty"`
+	Diagnostics          []MapperDiagnostic    `json:"diagnostics,omitempty"`
+	Supplemental         []MappedOutput        `json:"supplemental,omitempty"`
 }
 
 func isValidRequest(req jsonRPCRequest) bool {
@@ -298,10 +372,20 @@ func parseTransformParams(raw json.RawMessage) (TransformParams, bool) {
 	if !ok {
 		return TransformParams{}, false
 	}
+	sourceMap, ok := unmarshalOptionalBoolField(fields, "sourceMap")
+	if !ok {
+		return TransformParams{}, false
+	}
+	omitMappings, ok := unmarshalOptionalBoolField(fields, "omitMappings")
+	if !ok {
+		return TransformParams{}, false
+	}
 	return TransformParams{
 		FileName:      fileName,
 		Content:       content,
 		ProjectHandle: projectHandle,
+		SourceMap:     sourceMap,
+		OmitMappings:  omitMappings,
 	}, true
 }
 
@@ -341,6 +425,18 @@ func unmarshalStringField(fields map[string]json.RawMessage, key string) (string
 	return s, true
 }
 
+func unmarshalOptionalBoolField(fields map[string]json.RawMessage, key string) (bool, bool) {
+	raw, ok := fields[key]
+	if !ok {
+		return false, true
+	}
+	var b bool
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return false, false
+	}
+	return b, true
+}
+
 func (s *Server) initializeProtocol(params InitializeParams) (InitializeResult, error) {
 	var chosen PositionEncoding
 	hasUTF8 := false
@@ -360,7 +456,9 @@ func (s *Server) initializeProtocol(params InitializeParams) (InitializeResult, 
 		return InitializeResult{}, errors.New("The host does not support UTF-8 or UTF-16 positions")
 	}
 
+	s.mu.Lock()
 	s.positionEncoding = &chosen
+	s.mu.Unlock()
 	return InitializeResult{
 		PositionEncoding: chosen,
 		DiagnosticSource: "tscm",
@@ -401,7 +499,9 @@ func (s *Server) appendMappedResult(fileName string, result TransformResult) {
 		b.WriteString("\n\n")
 	}
 
+	s.logMu.Lock()
 	s.logTransforms(b.String())
+	s.logMu.Unlock()
 }
 
 var newlineRe = regexp.MustCompile(`[\r\n]+`)
@@ -424,27 +524,18 @@ func codeFence(text string) string {
 	return strings.Repeat("`", longest+1)
 }
 
-func writeResult(w io.Writer, id json.RawMessage, result any) {
-	writeMessage(w, jsonRPCResponse{
+func writeResult(send func(any), id json.RawMessage, result any) {
+	send(jsonRPCResponse{
 		JSONRPC: "2.0",
 		ID:      id,
 		Result:  result,
 	})
 }
 
-func writeError(w io.Writer, id json.RawMessage, code int, message string) {
-	writeMessage(w, jsonRPCErrorResponse{
+func writeError(send func(any), id json.RawMessage, code int, message string) {
+	send(jsonRPCErrorResponse{
 		JSONRPC: "2.0",
 		ID:      id,
 		Error:   jsonRPCError{Code: code, Message: message},
 	})
-}
-
-func writeMessage(w io.Writer, msg any) {
-	payload, err := json.Marshal(msg)
-	if err != nil {
-		return
-	}
-	_, _ = fmt.Fprintf(w, "Content-Length: %d\r\n\r\n", len(payload))
-	_, _ = w.Write(payload)
 }

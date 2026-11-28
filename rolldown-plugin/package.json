@@ -1,0 +1,9 @@
+{
+	"name": "rolldown-plugin",
+	"version": "0.0.1",
+	"type": "module",
+	"main": "src/plugin.js",
+	"dependencies": {
+		"mapper-new": "file:../mapper-new"
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/dop251/goja/parser"
 
 	"tscm-mapper/internal/protocol"
+	"tscm-mapper/internal/sourcemap"
 	utf8conv "tscm-mapper/internal/utf8"
 )
 
@@ -53,6 +54,9 @@ func Transform(
 			Extension:   ".ts",
 			Mappings:    mappings,
 			Diagnostics: diagnostics,
+		}
+		if opts.IncludeSourceMap {
+			result.SourceMap = sourcemap.Generate(opts.FileName, content, result.Text, result.Mappings)
 		}
 		return finalizeEncoding(result, content, positionEncoding)
 	}
@@ -139,6 +143,9 @@ func Transform(
 		Extension:   ".ts",
 		Mappings:    mappings,
 		Diagnostics: diagnostics,
+	}
+	if opts.IncludeSourceMap {
+		result.SourceMap = sourcemap.Generate(opts.FileName, content, result.Text, result.Mappings)
 	}
 	return finalizeEncoding(result, content, positionEncoding)
 }
@@ -385,7 +392,10 @@ func installStandardWebAPIs(rt *goja.Runtime) {
 		})
 	})
 
-	_, _ = rt.RunString(`
+	_, _ = rt.RunProgram(standardWebAPIsProgram)
+}
+
+var standardWebAPIsProgram = goja.MustCompile("tscm-web-apis.js", `
 		class TextEncoder {
 			constructor() { this.encoding = "utf-8"; }
 			encode(input = "") { return __tscmEncodeUtf8(String(input)); }
@@ -475,8 +485,7 @@ func installStandardWebAPIs(rt *goja.Runtime) {
 			for (const [k, v] of Object.entries(value)) out[k] = structuredClone(v, seen);
 			return out;
 		}
-	`)
-}
+`, false)
 
 func evaluateMacroBlockWithTimeout(code string, rt *goja.Runtime, fileName string, timeout time.Duration) (evalOutcome, error) {
 	rt.ClearInterrupt()
@@ -497,12 +506,15 @@ func evaluateMacroBlockWithTimeout(code string, rt *goja.Runtime, fileName strin
 		outcomeChan <- outcome
 	}()
 
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+
 	select {
 	case outcome := <-outcomeChan:
 		return outcome, nil
 	case err := <-errorChan:
 		return evalOutcome{}, err
-	case <-time.After(timeout):
+	case <-timer.C:
 		rt.Interrupt("macro timeout")
 		return evalOutcome{}, fmt.Errorf("macro execution timed out after %s", timeout)
 	}

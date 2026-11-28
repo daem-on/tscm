@@ -232,3 +232,89 @@ func TestProtocolErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestTransformWithSourceMapAndOmitMappingsAndConcurrency(t *testing.T) {
+	inReader, inWriter := io.Pipe()
+	outReader, outWriter := io.Pipe()
+
+	server := protocol.NewServer(macro.Transform, false)
+	done := make(chan error, 1)
+	go func() {
+		done <- server.Serve(inReader, outWriter)
+		_ = outWriter.Close()
+	}()
+
+	br := bufio.NewReader(outReader)
+
+	writeFramed(t, inWriter, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params":  map[string]any{"positionEncodings": []string{"utf-8"}},
+	})
+	_ = readFramed(t, br)
+
+	writeFramed(t, inWriter, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "openProject",
+		"params": map[string]any{
+			"configFileName":  "/tmp/tsconfig.json",
+			"projectHandle":   "project-1",
+			"compilerOptions": map[string]any{},
+		},
+	})
+	_ = readFramed(t, br)
+
+	// Send multiple transforms back-to-back without waiting between them.
+	const count = 4
+	go func() {
+		for i := 0; i < count; i++ {
+			writeFramed(t, inWriter, map[string]any{
+				"jsonrpc": "2.0",
+				"id":      100 + i,
+				"method":  "transform",
+				"params": map[string]any{
+					"fileName":      fmt.Sprintf("/tmp/file%d.tscm", i),
+					"content":       fmt.Sprintf("export const v = @{ %d + 1 };\n", i),
+					"projectHandle": "project-1",
+					"sourceMap":     true,
+					"omitMappings":  true,
+				},
+			})
+		}
+		_ = inWriter.Close()
+	}()
+
+	seen := make(map[int]map[string]any)
+	for i := 0; i < count; i++ {
+		resp := readFramed(t, br)
+		id := int(resp["id"].(float64))
+		seen[id] = resp["result"].(map[string]any)
+	}
+
+	if err := <-done; err != nil {
+		t.Fatalf("server exited with error: %v", err)
+	}
+
+	for i := 0; i < count; i++ {
+		res, ok := seen[100+i]
+		if !ok {
+			t.Fatalf("missing response for id %d", 100+i)
+		}
+		wantText := fmt.Sprintf("export const v = %d;\n", i+1)
+		if res["text"] != wantText {
+			t.Fatalf("id %d: text = %q, want %q", 100+i, res["text"], wantText)
+		}
+		if _, hasMappings := res["mappings"]; hasMappings {
+			t.Fatalf("id %d: expected mappings to be omitted", 100+i)
+		}
+		sm, ok := res["sourceMap"].(map[string]any)
+		if !ok {
+			t.Fatalf("id %d: expected sourceMap object, got %#v", 100+i, res["sourceMap"])
+		}
+		if int(sm["version"].(float64)) != 3 {
+			t.Fatalf("id %d: sourceMap.version = %v, want 3", 100+i, sm["version"])
+		}
+	}
+}

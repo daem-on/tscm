@@ -12,12 +12,13 @@
 	],
 	"scripts": {
 		"test": "go test ./...",
-		"compile": "go build -o ./dist/mapper.exe ."
+		"compile": "go build -o ./dist/tscm.exe ."
 	},
 	"typescript": {
 		"contentMapper": {
 			"exec": [
-				"./dist/mapper.exe"
+				"./dist/tscm.exe",
+				"serve"
 			]
 		}
 	},
