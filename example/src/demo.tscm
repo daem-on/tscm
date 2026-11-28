@@ -12,29 +12,29 @@
   }
 }
 
-// 1. Simple compile-time expression: @{ 1 + 2 } -> 3
-export const three: number = @{ 1 + 2 };
+// Simple compile-time expression: @{ 1 + 2 } -> 3
+export const three = @{ 1 + 2 };
 
-// 2. Compile-time computation of a lookup table
-export const fibSequence: readonly number[] = @{
+// Compile-time computation of a lookup table
+export const fibSequence = @{
   Array.from({ length: 8 }, (_, i) => fib(i))
-};
+} as const satisfies number[];
 
-// 3. Compile-time TypeScript type & interface generation via raw() and ident()
+// Compile-time TypeScript type & interface generation via raw() and ident()
 export type HttpMethod = @{ raw(METHODS.map((m) => quote(m)).join(" | ")) };
 
 export interface @{ ident("Article" + "Dto") } {
   @{ raw(FIELDS.map(([name, type]) => `readonly ${name}: ${type};`).join("\n  ")) }
 }
 
-// 4. Multi-statement macro block with return
-export const methodCodes: Record<HttpMethod, number> = @{
+// Multi-statement macro block with return
+export const methodCodes = @{
   const codes = {};
   METHODS.forEach((m, index) => {
     codes[m] = 100 + index;
   });
   return codes;
-};
+} as const satisfies Record<HttpMethod, number>;
 
 export function describeArticle(article: ArticleDto, method: HttpMethod): string {
   return `${method} #${article.id}: ${article.title} (fib[7]=${fibSequence[7]})`;

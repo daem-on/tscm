@@ -8,10 +8,9 @@
 		"src"
 	],
 	"scripts": {
-		"typecheck": "tsc"
+		"typecheck": "tsc --runExternalCode"
 	},
 	"devDependencies": {
-		"@types/node": "^26.2.0",
 		"typescript": "beta"
 	},
 	"license": "MIT",
